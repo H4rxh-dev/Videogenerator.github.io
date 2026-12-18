@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video generator (Puter.js)</title>
+<style>
+  :root {
+    --bg: #f6f7f4;
+    --panel: #ffffff;
+    --ink: #1d2320;
+    --muted: #5d6762;
+    --line: #d5dad4;
+    --accent: #1f5c4a;
+    --accent-ink: #ffffff;
+    --err: #a3261c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151a18;
+      --panel: #1d2421;
+      --ink: #e8ece9;
+      --muted: #9aa59f;
+      --line: #33403a;
+      --accent: #5fbf9f;
+      --accent-ink: #0e1a15;
+      --err: #ff8f84;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  p.sub { margin: 0 0 24px; color: var(--muted); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 20px;
+  }
+  label { display: block; font-weight: 600; margin: 16px 0 6px; }
+  label:first-child { margin-top: 0; }
+  textarea, select {
+    width: 100%;
+    font: inherit;
+    color: var(--ink);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 10px;
+  }
+  textarea { min-height: 96px; resize: vertical; }
+  .row { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; }
+  button {
+    font: inherit;
+    font-weight: 600;
+    padding: 10px 18px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--accent);
+    color: var(--accent-ink);
+    cursor: pointer;
+  }
+  button.secondary { background: transparent; color: var(--accent); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible {
+    outline: 3px solid var(--accent);
+    outline-offset: 2px;
+  }
+  #status { margin: 20px 0 12px; min-height: 1.5em; color: var(--muted); }
+  #status.error { color: var(--err); white-space: pre-wrap; }
+  #out video { width: 100%; border-radius: 8px; background: #000; }
+  #out a { display: inline-block; margin-top: 8px; color: var(--accent); }
+  .note { margin-top: 24px; font-size: .9rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Video generator</h1>
+  <p class="sub">Text to video through Puter.js. You will be asked to sign in to Puter; usage is charged to your Puter account.</p>
+
+  <div class="panel">
+    <label for="prompt">Describe the video</label>
+    <textarea id="prompt">A street musician playing saxophone on a rainy night, cinematic lighting</textarea>
+
+    <label for="model">Model</label>
+    <select id="model">
+      <option value="bytedance/seedance-1.0-lite">Seedance 1.0 Lite (cheapest, 5s)</option>
+      <option value="bytedance/seedance-1.0-pro">Seedance 1.0 Pro (5s)</option>
+      <option value="byteplus/dreamina-seedance-2-5-260628">Dreamina Seedance 2.5 (newest)</option>
+      <option value="byteplus/dreamina-seedance-2-0-260128">Dreamina Seedance 2.0</option>
+    </select>
+
+    <div class="row">
+      <button id="go">Generate video</button>
+      <button id="test" class="secondary">Test setup (no video)</button>
+    </div>
+  </div>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <div id="out"></div>
+
+  <p class="note">Serve this page from http://localhost or an https:// address. Opening it by double-click (file://) can break Puter sign-in.</p>
+</main>
+
+<script src="https://js.puter.com/v2/"></script>
+<script>
+  const $ = id => document.getElementById(id);
+  const statusEl = $('status');
+  let timer = null;
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.className = isError ? 'error' : '';
+  }
+
+  function explain(err) {
+    // Puter errors are often plain objects, so pull out whatever text exists.
+    const msg = err?.message || err?.error?.message || err?.error || err?.code ||
+      JSON.stringify(err, Object.getOwnPropertyNames(err || {}));
+    return typeof msg === 'string' ? msg : JSON.stringify(msg);
+  }
+
+  function startTimer() {
+    const t0 = Date.now();
+    timer = setInterval(() => {
+      setStatus('Generating… ' + Math.round((Date.now() - t0) / 1000) + 's (can take 1–3 minutes)');
+    }, 500);
+  }
+  function stopTimer() { clearInterval(timer); timer = null; }
+
+  async function run(testMode) {
+    const prompt = $('prompt').value.trim();
+    if (!prompt) { setStatus('Enter a prompt first.', true); return; }
+
+    $('go').disabled = $('test').disabled = true;
+    $('out').innerHTML = '';
+    if (testMode) setStatus('Testing setup…'); else startTimer();
+
+    try {
+      const result = await puter.ai.txt2vid(prompt, testMode ? true : { model: $('model').value });
+      stopTimer();
+
+      if (testMode) {
+        setStatus('Setup works. Puter reached the model and accepted your request.');
+      } else {
+        $('out').appendChild(result);
+        result.controls = true;
+        result.play().catch(() => {});
+        const src = result.src || result.querySelector?.('source')?.src;
+        if (src) {
+          const a = document.createElement('a');
+          a.href = src; a.download = 'video.mp4'; a.textContent = 'Download video';
+          $('out').appendChild(a);
+        }
+        setStatus('Done.');
+      }
+    } catch (err) {
+      stopTimer();
+      setStatus('Failed: ' + explain(err), true);
+      console.error(err);
+    } finally {
+      $('go').disabled = $('test').disabled = false;
+    }
+  }
+
+  $('go').addEventListener('click', () => run(false));
+  $('test').addEventListener('click', () => run(true));
+</script>
+</body>
+</html>
